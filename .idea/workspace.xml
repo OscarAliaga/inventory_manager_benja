@@ -5,29 +5,29 @@
   </component>
   <component name="ChangeListManager">
     <list default="true" id="6d871a4d-668f-4648-a407-ac691e126df9" name="Changes" comment="">
-      <change afterPath="$PROJECT_DIR$/.idea/Inventory manager app.iml" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/.idea/inspectionProfiles/profiles_settings.xml" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/.idea/libraries/Dart_Packages.xml" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/.idea/libraries/Dart_SDK.xml" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/.idea/misc.xml" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/.idea/modules.xml" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/.idea/vcs.xml" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/functions/lib/main.dart" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/functions/src/auth_gate.dart" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/functions/src/home.dart" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/functions/src/pages/add_product_form.dart" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/functions/src/pages/admin_page.dart" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/functions/src/pages/catalog_page.dart" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/functions/src/services/inventory_service.dart" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/auth_gate.dart" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/home.dart" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/pages/add_product_form.dart" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/pages/admin_page.dart" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/pages/catalog_page.dart" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/pages/product_details_page.dart" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/services/auth_service.dart" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/services/inventory_service.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/inventory_mvp/cors.json" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/inventory_mvp/firebase-admin-tools/setAdmin.js" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/controllers/cart_controller.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/pages/admin_requests_page.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/pages/catalog_cart_request_page.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/services/requests_service.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/utils/file_parser.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/widgets/admin_delete_button.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/widgets/auth_gate.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/widgets/cart_summary_sheet.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/widgets/product_image_uploader.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/libraries/Dart_Packages.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/libraries/Dart_Packages.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/functions/lib/main.dart" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/inventory_mvp/lib/firebase_options.dart" beforeDir="false" afterPath="$PROJECT_DIR$/inventory_mvp/lib/firebase_options.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/inventory_mvp/lib/main.dart" beforeDir="false" afterPath="$PROJECT_DIR$/inventory_mvp/lib/main.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/inventory_mvp/lib/src/auth_gate.dart" beforeDir="false" />
+      <change beforePath="$PROJECT_DIR$/inventory_mvp/lib/src/pages/add_product_form.dart" beforeDir="false" afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/pages/add_product_form.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/inventory_mvp/lib/src/pages/admin_page.dart" beforeDir="false" afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/pages/admin_page.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/inventory_mvp/lib/src/pages/catalog_page.dart" beforeDir="false" afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/pages/catalog_page.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/inventory_mvp/lib/src/pages/product_details_page.dart" beforeDir="false" afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/pages/product_details_page.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/inventory_mvp/lib/src/services/inventory_service.dart" beforeDir="false" afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/services/inventory_service.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/inventory_mvp/pubspec.yaml" beforeDir="false" afterPath="$PROJECT_DIR$/inventory_mvp/pubspec.yaml" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
@@ -37,6 +37,18 @@
   <component name="Git.Settings">
     <option name="RECENT_GIT_ROOT_PATH" value="$PROJECT_DIR$" />
   </component>
+  <component name="GitHubPullRequestSearchHistory">{
+  &quot;lastFilter&quot;: {
+    &quot;state&quot;: &quot;OPEN&quot;,
+    &quot;assignee&quot;: &quot;OscarAliaga&quot;
+  }
+}</component>
+  <component name="GithubPullRequestsUISettings">{
+  &quot;selectedUrlAndAccountId&quot;: {
+    &quot;url&quot;: &quot;https://github.com/OscarAliaga/inventory_manager_benja.git&quot;,
+    &quot;accountId&quot;: &quot;c2c4eb92-f26b-40f8-94d4-f47273517512&quot;
+  }
+}</component>
   <component name="ProjectColorInfo">{
   &quot;associatedIndex&quot;: 8
 }</component>
@@ -67,6 +79,11 @@
     &quot;vue.rearranger.settings.migration&quot;: &quot;true&quot;
   }
 }</component>
+  <component name="RecentsManager">
+    <key name="MoveFile.RECENT_KEYS">
+      <recent name="$PROJECT_DIR$/inventory_mvp/lib/src/widgets" />
+    </key>
+  </component>
   <component name="SharedIndexes">
     <attachedChunks>
       <set>
@@ -83,7 +100,10 @@
       <option name="presentableId" value="Default" />
       <updated>1755319562862</updated>
       <workItem from="1755319563882" duration="2860000" />
-      <workItem from="1755361485532" duration="15739000" />
+      <workItem from="1755361485532" duration="40812000" />
+      <workItem from="1755456739585" duration="2894000" />
+      <workItem from="1755999837247" duration="11995000" />
+      <workItem from="1756517612644" duration="10891000" />
     </task>
     <servers />
   </component>

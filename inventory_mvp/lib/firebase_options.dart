@@ -46,7 +46,7 @@ class DefaultFirebaseOptions {
     messagingSenderId: '926504620521',
     projectId: 'inventory-mvp-benja',
     authDomain: 'inventory-mvp-benja.firebaseapp.com',
-    storageBucket: 'inventory-mvp-benja.appspot.com',
+    storageBucket: 'inventory-mvp-benja.firebasestorage.app',
     measurementId: 'G-8H8K6NMMY0',
   );
 
@@ -55,7 +55,7 @@ class DefaultFirebaseOptions {
     appId: '1:926504620521:android:89388f52190e4ffb7bbb78',
     messagingSenderId: '926504620521',
     projectId: 'inventory-mvp-benja',
-    storageBucket: 'inventory-mvp-benja.firebasestorage.app',
+    storageBucket: "inventory-mvp-benja.firebasestorage.app",
   );
 
   static const FirebaseOptions ios = FirebaseOptions(

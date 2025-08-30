@@ -1,7 +1,16 @@
+// lib/src/pages/product_details_page.dart
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_storage/firebase_storage.dart' as storage;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:firebase_core/firebase_core.dart' show FirebaseException;
+import 'package:firebase_auth/firebase_auth.dart';
+
 import '../services/inventory_service.dart';
+import '../controllers/cart_controller.dart';
+import '../widgets/cart_summary_sheet.dart';
 
 class ProductDetailsPage extends StatefulWidget {
   final String productId;
@@ -18,7 +27,34 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
   // Reservation UI state
   int _reserveQty = 1;
   String _reserveMsg = '';
-  String? _selectedLocationId; // set from stock docs; falls back to 'default'
+
+  // Cart controller + live qty of this product
+  final _cart = CartController();
+  int _cartQty = 0;
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _cartSub;
+
+  @override
+  void initState() {
+    super.initState();
+    // Escucha cambios en el carrito para este producto
+    _cartSub = _cart.myCartItemsStream().listen((snap) {
+      int q = 0;
+      for (final d in snap.docs) {
+        if (d.id == widget.productId) {
+          q = (d.data()['qty'] as int?) ?? 0;
+          break;
+        }
+      }
+      if (mounted) setState(() => _cartQty = q);
+    });
+  }
+
+  @override
+  void dispose() {
+    _pageCtrl.dispose();
+    _cartSub?.cancel();
+    super.dispose();
+  }
 
   String _formatPrice(Map<String, dynamic> d) {
     if (d['priceCents'] is num) {
@@ -29,16 +65,65 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
     return NumberFormat.simpleCurrency().format(price);
   }
 
-  @override
-  void dispose() {
-    _pageCtrl.dispose();
-    super.dispose();
+  String _formatCents(int cents) => NumberFormat.simpleCurrency().format(cents / 100.0);
+
+  Future<void> _openSummary() async {
+    try {
+      final summary = await _cart.buildCartSummary();
+      if (!mounted) return;
+      if (summary.lines.isEmpty) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Your cart is empty')),
+        );
+        return;
+      }
+      await showModalBottomSheet(
+        context: context,
+        isScrollControlled: true,
+        builder: (_) => CartSummarySheet(
+          lines: summary.lines,
+          totalCents: summary.totalCents,
+          formatCents: _formatCents,
+          onSubmit: (note, createReservations) async {
+            try {
+              final id = await _cart.submitRequestFromCart(
+                note: note,
+                createReservations: createReservations,
+              );
+              if (!mounted) return;
+              Navigator.of(context).pop();
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('Request #$id submitted')),
+              );
+            } on FirebaseException catch (e) {
+              if (!mounted) return;
+              final code = e.code;
+              final msg = e.message ?? code;
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('Submit failed ($code): $msg')),
+              );
+            } catch (e) {
+              if (!mounted) return;
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('Submit failed: $e')),
+              );
+            }
+          },
+        ),
+      );
+    } on FirebaseException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Error: ${e.message ?? e.code}')),
+      );
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final productRef =
         FirebaseFirestore.instance.collection('products').doc(widget.productId);
+    final user = FirebaseAuth.instance.currentUser;
 
     return StreamBuilder<DocumentSnapshot<Map<String, dynamic>>>(
       stream: productRef.snapshots(),
@@ -59,89 +144,71 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
         final priceText = _formatPrice(data);
         final available = (data['available'] as num?)?.toInt() ?? 0;
 
-        // Collect images (can be empty)
-        final List<Map<String, dynamic>> images = [];
+        // Collect images in any supported shape
+        final List<dynamic> rawImages = [];
         final imgs = data['images'];
-        if (imgs is List) {
-          for (final it in imgs) {
-            if (it is Map && it['url'] is String) {
-              images.add({'url': it['url'] as String, 'alt': (it['alt'] ?? '') as String});
-            }
-          }
-        }
-
-        // Tags (optional)
-        final List<String> tags = [];
-        final t = data['tags'];
-        if (t is List) {
-          for (final it in t) {
-            if (it is String && it.trim().isNotEmpty) tags.add(it);
-          }
+        if (imgs is List && imgs.isNotEmpty) {
+          rawImages.addAll(imgs);
+        } else if (data['imageUrl'] is String) {
+          rawImages.add(data['imageUrl']);
+        } else if (data['storagePath'] is String) {
+          rawImages.add({'storagePath': data['storagePath']});
         }
 
         return Scaffold(
           appBar: AppBar(title: Text(name)),
-          body: Column(
-            children: [
-              // ====== IMAGE GALLERY ======
-              AspectRatio(
-                aspectRatio: 1.5,
-                child: images.isEmpty
-                    ? _placeholderHero()
-                    : Stack(
-                        children: [
-                          PageView.builder(
-                            controller: _pageCtrl,
-                            itemCount: images.length,
-                            onPageChanged: (i) => setState(() => _currentIdx = i),
-                            itemBuilder: (_, i) {
-                              final url = images[i]['url'] as String;
-                              return Image.network(
-                                url,
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, __, ___) => _placeholderThumb(context),
-                                loadingBuilder: (context, child, progress) {
-                                  if (progress == null) return child;
-                                  return _loadingThumb(context);
-                                },
-                              );
-                            },
-                          ),
-                          if (images.length > 1)
-                            Positioned(
-                              bottom: 8,
-                              left: 0,
-                              right: 0,
-                              child: Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: List.generate(
-                                  images.length,
-                                  (i) => Container(
-                                    width: 8,
-                                    height: 8,
-                                    margin: const EdgeInsets.symmetric(horizontal: 3),
-                                    decoration: BoxDecoration(
-                                      shape: BoxShape.circle,
-                                      color: i == _currentIdx
-                                          ? Colors.white
-                                          : Colors.white.withOpacity(0.4),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-              ),
-
-              // ====== CONTENT ======
-              Expanded(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(16),
+          body: LayoutBuilder(
+            builder: (context, constraints) {
+              return SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: constraints.maxHeight),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      // Name + Price
+                      // ====== IMAGE GALLERY (bounded height) ======
+                      SizedBox(
+                        height: 300, // bound height so huge images don't overflow
+                        child: rawImages.isEmpty
+                            ? _placeholderHero()
+                            : Stack(
+                                children: [
+                                  PageView.builder(
+                                    controller: _pageCtrl,
+                                    itemCount: rawImages.length,
+                                    onPageChanged: (i) => setState(() => _currentIdx = i),
+                                    itemBuilder: (_, i) => _GalleryImage(image: rawImages[i]),
+                                  ),
+                                  if (rawImages.length > 1)
+                                    Positioned(
+                                      bottom: 8,
+                                      left: 0,
+                                      right: 0,
+                                      child: Row(
+                                        mainAxisAlignment: MainAxisAlignment.center,
+                                        children: List.generate(
+                                          rawImages.length,
+                                          (i) => Container(
+                                            width: 8,
+                                            height: 8,
+                                            margin: const EdgeInsets.symmetric(horizontal: 3),
+                                            decoration: BoxDecoration(
+                                              shape: BoxShape.circle,
+                                              color: i == _currentIdx
+                                                  ? Colors.white
+                                                  : Colors.white.withOpacity(0.4),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                      ),
+
+                      const SizedBox(height: 16),
+
+                      // ====== NAME + PRICE ======
                       Row(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
@@ -164,38 +231,20 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
                           ),
                         ],
                       ),
-                      const SizedBox(height: 6),
 
-                      // Tags
-                      if (tags.isNotEmpty)
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: -8,
-                          children: [
-                            for (final tag in tags)
-                              Chip(
-                                label: Text(tag),
-                                side: BorderSide.none,
-                                backgroundColor: Theme.of(context)
-                                    .colorScheme
-                                    .primaryContainer
-                                    .withOpacity(.4),
-                              ),
-                          ],
-                        ),
+                      const SizedBox(height: 8),
 
-                      const SizedBox(height: 12),
-
-                      // Description
+                      // ====== DESCRIPTION ======
                       if (desc.isNotEmpty)
-                        Text(
-                          desc,
-                          style: Theme.of(context).textTheme.bodyMedium,
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 12.0),
+                          child: Text(
+                            desc,
+                            style: Theme.of(context).textTheme.bodyMedium,
+                          ),
                         ),
 
-                      const SizedBox(height: 16),
-
-                      // Availability summary
+                      // ====== AVAILABILITY ======
                       Row(
                         children: [
                           Icon(
@@ -217,16 +266,8 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
                         ],
                       ),
 
-                      const SizedBox(height: 12),
-
-                      // Availability by location
-                      const Text(
-                        'Availability by location',
-                        style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-                      ),
-                      const SizedBox(height: 8),
-                      _StockByLocation(productId: widget.productId),
-
+                      const SizedBox(height: 16),
+                      const Divider(height: 1),
                       const SizedBox(height: 16),
 
                       // ====== RESERVATIONS ======
@@ -234,169 +275,163 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
                           style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
                       const SizedBox(height: 8),
 
-                      // We query stock again here to drive the location dropdown & available at location
-                      StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                        stream: FirebaseFirestore.instance
-                            .collection('stock')
-                            .where('productId', isEqualTo: widget.productId)
-                            .orderBy('locationId')
-                            .snapshots(),
-                        builder: (context, stockSnap) {
-                          final docs = stockSnap.data?.docs ?? [];
+                      Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 12,
+                        runSpacing: 12,
+                        children: [
+                          const Text('Qty'),
+                          SizedBox(
+                            width: 120,
+                            child: TextField(
+                              keyboardType: TextInputType.number,
+                              decoration: const InputDecoration(border: OutlineInputBorder()),
+                              onChanged: (v) => _reserveQty = int.tryParse(v) ?? 0,
+                            ),
+                          ),
 
-                          // Build list of locations with their available
-                          final locations = <String>[];
-                          final availMap = <String, int>{};
+                          FilledButton.icon(
+                            onPressed: (_reserveQty <= 0 || _reserveQty > available)
+                                ? null
+                                : () async {
+                                    try {
+                                      await postReservationTxn(
+                                        productId: widget.productId,
+                                        qty: _reserveQty,
+                                      );
+                                      setState(() => _reserveMsg = '✅ Reserved +$_reserveQty');
+                                    } catch (e) {
+                                      setState(() => _reserveMsg = 'Error: $e');
+                                    }
+                                  },
+                            icon: const Icon(Icons.lock),
+                            label: const Text('Reserve'),
+                          ),
 
-                          for (final doc in docs) {
-                            final d = doc.data();
-                            final loc = (d['locationId'] as String?) ?? 'default';
-                            final avail = (d['available'] as num?)?.toInt() ??
-                                ((d['onHand'] as num?)?.toInt() ?? 0);
-                            if (!locations.contains(loc)) locations.add(loc);
-                            availMap[loc] = avail;
-                          }
+                          OutlinedButton.icon(
+                            onPressed: (_reserveQty <= 0)
+                                ? null
+                                : () async {
+                                    try {
+                                      await postReservationTxn(
+                                        productId: widget.productId,
+                                        qty: -_reserveQty,
+                                      );
+                                      setState(() => _reserveMsg = '✅ Released -$_reserveQty');
+                                    } catch (e) {
+                                      setState(() => _reserveMsg = 'Error: $e');
+                                    }
+                                  },
+                            icon: const Icon(Icons.lock_open),
+                            label: const Text('Release'),
+                          ),
 
-                          // Ensure we always have at least 'default'
-                          if (locations.isEmpty) locations.add('default');
-
-                          // Keep selection stable
-                          final currentLoc = (locations.contains(_selectedLocationId))
-                              ? _selectedLocationId!
-                              : locations.first;
-                          if (_selectedLocationId != currentLoc) {
-                            _selectedLocationId = currentLoc;
-                          }
-
-                          final locAvail = availMap[currentLoc] ?? 0;
-
-                          return Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
-                                children: [
-                                  DropdownButton<String>(
-                                    value: currentLoc,
-                                    items: locations
-                                        .map((loc) => DropdownMenuItem<String>(
-                                              value: loc,
-                                              child: Text(loc),
-                                            ))
-                                        .toList(),
-                                    onChanged: (v) => setState(() {
-                                      _selectedLocationId = v;
-                                      _reserveMsg = '';
-                                    }),
-                                  ),
-                                  const SizedBox(width: 12),
-                                  Chip(
-                                    label: Text('Available here: $locAvail'),
-                                    side: BorderSide.none,
-                                    backgroundColor: Theme.of(context)
-                                        .colorScheme
-                                        .primaryContainer
-                                        .withOpacity(.4),
-                                  ),
-                                ],
-                              ),
-
-                              const SizedBox(height: 8),
-
-                              Row(
-                                children: [
-                                  const Text('Qty'),
-                                  const SizedBox(width: 12),
-                                  SizedBox(
-                                    width: 120,
-                                    child: TextField(
-                                      keyboardType: TextInputType.number,
-                                      decoration: const InputDecoration(
-                                        border: OutlineInputBorder(),
-                                      ),
-                                      onChanged: (v) =>
-                                          _reserveQty = int.tryParse(v) ?? 0,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 12),
-
-                                  // Reserve
-                                  FilledButton.icon(
-                                    onPressed: (_reserveQty <= 0 || _reserveQty > locAvail)
-                                        ? null
-                                        : () async {
-                                            try {
-                                              await postReservationTxn(
-                                                productId: widget.productId,
-                                                qty: _reserveQty,
-                                                locationId: currentLoc,
-                                              );
-                                              setState(() => _reserveMsg =
-                                                  '✅ Reserved +$_reserveQty at $currentLoc');
-                                            } catch (e) {
-                                              setState(() =>
-                                                  _reserveMsg = 'Error: $e');
-                                            }
-                                          },
-                                    icon: const Icon(Icons.lock),
-                                    label: const Text('Reserve'),
-                                  ),
-                                  const SizedBox(width: 8),
-
-                                  // Release
-                                  OutlinedButton.icon(
-                                    onPressed: (_reserveQty <= 0)
-                                        ? null
-                                        : () async {
-                                            try {
-                                              await postReservationTxn(
-                                                productId: widget.productId,
-                                                qty: -_reserveQty,
-                                                locationId: currentLoc,
-                                              );
-                                              setState(() => _reserveMsg =
-                                                  '✅ Released -$_reserveQty at $currentLoc');
-                                            } catch (e) {
-                                              setState(() =>
-                                                  _reserveMsg = 'Error: $e');
-                                            }
-                                          },
-                                    icon: const Icon(Icons.lock_open),
-                                    label: const Text('Release'),
-                                  ),
-                                  const SizedBox(width: 12),
-
-                                  // Quick quantity nudges
-                                  Wrap(spacing: 6, children: [
-                                    TextButton(
-                                      onPressed: () => setState(() => _reserveQty = 1),
-                                      child: const Text('1'),
-                                    ),
-                                    TextButton(
-                                      onPressed: () => setState(() => _reserveQty = 5),
-                                      child: const Text('5'),
-                                    ),
-                                    TextButton(
-                                      onPressed: () => setState(() => _reserveQty = 10),
-                                      child: const Text('10'),
-                                    ),
-                                  ]),
-                                ],
-                              ),
-
-                              if (_reserveMsg.isNotEmpty)
-                                Padding(
-                                  padding: const EdgeInsets.only(top: 8.0),
-                                  child: Text(_reserveMsg),
-                                ),
-                            ],
-                          );
-                        },
+                          // Quick nudges
+                          Wrap(spacing: 6, children: [
+                            TextButton(
+                              onPressed: () => setState(() => _reserveQty = 1),
+                              child: const Text('1'),
+                            ),
+                            TextButton(
+                              onPressed: () => setState(() => _reserveQty = 5),
+                              child: const Text('5'),
+                            ),
+                            TextButton(
+                              onPressed: () => setState(() => _reserveQty = 10),
+                              child: const Text('10'),
+                            ),
+                          ]),
+                        ],
                       ),
+
+                      if (_reserveMsg.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8.0),
+                          child: Text(_reserveMsg),
+                        ),
+
+                      const SizedBox(height: 20),
+                      const Divider(height: 1),
+                      const SizedBox(height: 12),
+
+                      // ====== CART CONTROLS (alineados con CatalogPage) ======
+                      Text('Add to cart',
+                          style: Theme.of(context)
+                              .textTheme
+                              .titleMedium
+                              ?.copyWith(fontWeight: FontWeight.w600)),
+                      const SizedBox(height: 8),
+
+                      Row(
+                        children: [
+                          IconButton(
+                            icon: const Icon(Icons.remove_circle_outline),
+                            tooltip: 'Remove one',
+                            onPressed: user == null
+                                ? null
+                                : () async {
+                                    try {
+                                      await _cart.incrementCartQty(
+                                        productId: widget.productId,
+                                        delta: -1,
+                                      );
+                                    } catch (e) {
+                                      if (!mounted) return;
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(content: Text('Error: $e')),
+                                      );
+                                    }
+                                  },
+                          ),
+                          Text('$_cartQty',
+                              style: const TextStyle(fontWeight: FontWeight.bold)),
+                          IconButton(
+                            icon: const Icon(Icons.add_circle_outline),
+                            tooltip: 'Add one',
+                            onPressed: user == null
+                                ? null
+                                : () async {
+                                    try {
+                                      await _cart.incrementCartQty(
+                                        productId: widget.productId,
+                                        delta: 1,
+                                      );
+                                    } catch (e) {
+                                      if (!mounted) return;
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(content: Text('Error: $e')),
+                                      );
+                                    }
+                                  },
+                          ),
+                          const Spacer(),
+                          if (_cartQty > 0)
+                            Text(
+                              'In cart: $_cartQty',
+                              style: TextStyle(
+                                  color: Theme.of(context).colorScheme.primary),
+                            ),
+                        ],
+                      ),
+
+                      const SizedBox(height: 12),
+
+                      if (FirebaseAuth.instance.currentUser != null && _cartQty > 0)
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: FilledButton.icon(
+                            onPressed: _openSummary,
+                            icon: const Icon(Icons.shopping_cart_checkout),
+                            label: const Text('Review & Send Request'),
+                          ),
+                        ),
+
+                      const SizedBox(height: 12),
                     ],
                   ),
                 ),
-              ),
-            ],
+              );
+            },
           ),
         );
       },
@@ -411,78 +446,92 @@ class _ProductDetailsPageState extends State<ProductDetailsPage> {
       ),
     );
   }
-
-  Widget _placeholderThumb(BuildContext context) {
-    return Container(
-      color: Theme.of(context).colorScheme.surfaceVariant,
-      child: const Center(child: Icon(Icons.image_not_supported)),
-    );
-  }
-
-  Widget _loadingThumb(BuildContext context) {
-    return Container(
-      color: Theme.of(context).colorScheme.surfaceVariant,
-      child: const Center(
-        child: SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)),
-      ),
-    );
-  }
 }
 
-class _StockByLocation extends StatelessWidget {
-  final String productId;
-  const _StockByLocation({required this.productId});
+///
+/// Gallery image widget (supports direct URLs and storage paths)
+///
+class _GalleryImage extends StatelessWidget {
+  final dynamic image;
+  const _GalleryImage({required this.image});
+
+  bool _looksLikeHttp(String s) => s.startsWith('http://') || s.startsWith('https://');
 
   @override
   Widget build(BuildContext context) {
-    final stockStream = FirebaseFirestore.instance
-        .collection('stock')
-        .where('productId', isEqualTo: productId)
-        .orderBy('locationId')
-        .snapshots();
+    final placeholder = Container(
+      color: Theme.of(context).colorScheme.surfaceVariant,
+      child: const Center(child: Icon(Icons.image_not_supported)),
+    );
 
-    return StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-      stream: stockStream,
-      builder: (context, snap) {
-        if (snap.connectionState == ConnectionState.waiting) {
-          return const Padding(
-            padding: EdgeInsets.symmetric(vertical: 12),
-            child: LinearProgressIndicator(minHeight: 2),
-          );
-        }
-        if (snap.hasError) {
-          return Text('Error loading stock: ${snap.error}');
-        }
+    Widget networkImg(String url) {
+      return Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 300),
+          child: Image.network(
+            url,
+            fit: BoxFit.contain, // avoid stretching huge images
+            errorBuilder: (_, __, ___) => placeholder,
+            loadingBuilder: (c, child, prog) => prog == null
+                ? child
+                : Container(
+                    color: Theme.of(context).colorScheme.surfaceVariant,
+                    child: const Center(
+                      child: SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)),
+                    ),
+                  ),
+          ),
+        ),
+      );
+    }
 
-        final docs = snap.data?.docs ?? [];
-        if (docs.isEmpty) {
-          return const Text('No per-location data yet.');
-        }
-
-        return Column(
-          children: docs.map((doc) {
-            final d = doc.data();
-            final loc = (d['locationId'] as String?) ?? 'default';
-            final onHand = (d['onHand'] as num?)?.toInt() ?? 0;
-            final reserved = (d['reserved'] as num?)?.toInt() ?? 0;
-            final avail = (d['available'] as num?)?.toInt() ?? (onHand - reserved);
-
-            return ListTile(
-              dense: true,
-              contentPadding: EdgeInsets.zero,
-              leading: const Icon(Icons.place),
-              title: Text(loc),
-              subtitle: Text('On hand: $onHand  •  Reserved: $reserved'),
-              trailing: Chip(
-                label: Text('Available: $avail'),
-                side: BorderSide.none,
-                backgroundColor:
-                    Theme.of(context).colorScheme.primaryContainer.withOpacity(.4),
+    // String case
+    if (image is String) {
+      final s = image as String;
+      if (_looksLikeHttp(s)) return networkImg(s);
+      return FutureBuilder<String>(
+        future: storage.FirebaseStorage.instance.ref(s).getDownloadURL(),
+        builder: (context, snap) {
+          if (snap.hasError) return placeholder;
+          if (!snap.hasData) {
+            return Container(
+              color: Theme.of(context).colorScheme.surfaceVariant,
+              child: const Center(
+                child: SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)),
               ),
             );
-          }).toList(),
+          }
+          return networkImg(snap.data!);
+        },
+      );
+    }
+
+    // Map case
+    if (image is Map) {
+      final m = image as Map;
+      if (m['url'] is String) {
+        return networkImg(m['url'] as String);
+      } else if (m['storagePath'] is String) {
+        final path = m['storagePath'] as String;
+        return FutureBuilder<String>(
+          future: storage.FirebaseStorage.instance.ref(path).getDownloadURL(),
+          builder: (context, snap) {
+            if (snap.hasError) return placeholder;
+            if (!snap.hasData) {
+              return Container(
+                color: Theme.of(context).colorScheme.surfaceVariant,
+                child: const Center(
+                  child: SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2)),
+                ),
+              );
+            }
+            return networkImg(snap.data!);
+          },
         );
-      },
-    );
+      }
+    }
+
+    // Fallback
+    return placeholder;
   }
 }

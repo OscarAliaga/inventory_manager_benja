@@ -1,21 +1,26 @@
 // lib/src/pages/admin_page.dart
+import 'dart:async';
+import 'dart:typed_data';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:flutter/foundation.dart' show debugPrint;
 
 import '../services/inventory_service.dart';
 import 'add_product_form.dart';
 import '../widgets/admin_delete_button.dart';
 
-// Para image picker en edición y para carga masiva
-import 'package:file_picker/file_picker.dart';
-import 'dart:typed_data';
-
 // NUEVO: parser CSV/TXT
 import '../utils/file_parser.dart';
 
-// NUEVO: auth para verificar rol admin (custom claim) y logout
-import 'package:firebase_auth/firebase_auth.dart';
+// ===== NUEVO: badge + stream de requests =====
+import '../widgets/requests_badge.dart';
+import '../services/requests_service.dart';
+import 'package:inventory_mvp/src/pages/admin_requests_page.dart';
+import 'package:inventory_mvp/src/controllers/cart_controller.dart';
 
 class AdminPage extends StatefulWidget {
   const AdminPage({super.key});
@@ -31,6 +36,56 @@ class _AdminPageState extends State<AdminPage> {
   // ===== NUEVO: estado para carga masiva =====
   bool _bulkLoading = false;
   String _bulkLog = '';
+
+  // ===== NUEVO: sub para snackbar reactivo =====
+  StreamSubscription<QuerySnapshot<Map<String, dynamic>>>? _reqSub;
+
+  // ===== NUEVO: flags de secciones colapsables =====
+  bool _expPostTxn = false;
+  bool _expManage = false;
+  bool _expRecent = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Suscribir a nuevos pedidos SOLO si es admin, para evitar consultas a /requests en clientes.
+    _isAdmin().then((isAdmin) {
+      if (!mounted || !isAdmin) return;
+      _reqSub = RequestsService.instance
+          .submittedRequestsStream(limit: 20)
+          .listen((snap) {
+        final added = snap.docChanges.where((c) => c.type == DocumentChangeType.added).toList();
+        if (added.isNotEmpty && mounted) {
+          final n = added.length;
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(n == 1 ? '¡Nuevo pedido recibido!' : '¡$n nuevos pedidos!'),
+              action: SnackBarAction(
+                label: 'Ver',
+                onPressed: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => AdminRequestsPage(controller: CartController()),
+                    ),
+                  );
+                },
+              ),
+              duration: const Duration(seconds: 6),
+            ),
+          );
+        }
+      }, onError: (err, st) {
+        // Evitar ensuciar UI si el índice está construyéndose o falta.
+        debugPrint('submittedRequestsStream error (ignorado): $err');
+      });
+    });
+  }
+
+  @override
+  void dispose() {
+    _reqSub?.cancel();
+    super.dispose();
+  }
 
   String _fmtPrice(Map<String, dynamic> d) {
     if (d['priceCents'] is num) {
@@ -132,8 +187,7 @@ class _AdminPageState extends State<AdminPage> {
         '✅ Éxitos: ${result.successCount}',
         if (result.errorDetails.isNotEmpty) '❌ Errores: ${result.errorDetails.length}',
         ...result.errorDetails.take(50).map((e) => '- Fila ${e.rowIndex}: ${e.message}'),
-        if (result.errorDetails.length > 50)
-          '… (${result.errorDetails.length - 50} errores más)'
+        if (result.errorDetails.length > 50) '… (${result.errorDetails.length - 50} errores más)'
       ].join('\n');
     });
 
@@ -149,370 +203,409 @@ class _AdminPageState extends State<AdminPage> {
 
   @override
   Widget build(BuildContext context) {
-    final productsStream = FirebaseFirestore.instance
-        .collection('products')
-        .orderBy('name')
-        .snapshots();
+    final productsStream =
+        FirebaseFirestore.instance.collection('products').orderBy('name').snapshots();
 
-    return SafeArea(
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1000),
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                // ===== NUEVO: CARGA MASIVA (ADMIN) + LOG OUT =====
-                FutureBuilder<bool>(
-                  future: _isAdmin(),
-                  builder: (context, snap) {
-                    final isAdmin = snap.data == true;
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            const Text(
-                              'Herramientas de administrador',
-                              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                            ),
-                            const SizedBox(width: 12),
-                            if (isAdmin)
-                              FilledButton.icon(
-                                onPressed: _bulkLoading ? null : _runBulkUpload,
-                                icon: const Icon(Icons.file_upload),
-                                label: const Text('Carga masiva de inventario (CSV/TXT)'),
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Panel Admin'),
+        actions: [
+          // Mostrar el badge SOLO a admins
+          FutureBuilder<bool>(
+            future: _isAdmin(),
+            builder: (context, snap) {
+              final isAdmin = snap.data == true;
+              if (!isAdmin) return const SizedBox.shrink();
+              return RequestsBadgeButton(
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => AdminRequestsPage(controller: CartController()),
+                    ),
+                  );
+                },
+              );
+            },
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 1000),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // ===== CARGA MASIVA (ADMIN) + LOG OUT =====
+                  FutureBuilder<bool>(
+                    future: _isAdmin(),
+                    builder: (context, snap) {
+                      final isAdmin = snap.data == true;
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Text(
+                                'Herramientas de administrador',
+                                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
                               ),
-                            const Spacer(),
-                            // === Botón Log out ===
-                            IconButton(
-                              tooltip: 'Log out',
-                              icon: const Icon(Icons.logout),
-                              onPressed: () async {
-                                try {
-                                  await FirebaseAuth.instance.signOut();
-                                  if (!context.mounted) return;
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(content: Text('Sesión cerrada')),
-                                  );
-                                  // Opcional: volver a la raíz si tu navegación lo requiere
-                                  // Navigator.of(context).popUntil((r) => r.isFirst);
-                                } catch (e) {
-                                  if (!context.mounted) return;
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text('Error al cerrar sesión: $e')),
-                                  );
-                                }
+                              const SizedBox(width: 12),
+                              if (isAdmin)
+                                FilledButton.icon(
+                                  onPressed: _bulkLoading ? null : _runBulkUpload,
+                                  icon: const Icon(Icons.file_upload),
+                                  label: const Text('Carga masiva de inventario (CSV/TXT)'),
+                                ),
+                              const Spacer(),
+                              // === Botón Log out ===
+                              IconButton(
+                                tooltip: 'Log out',
+                                icon: const Icon(Icons.logout),
+                                onPressed: () async {
+                                  try {
+                                    await FirebaseAuth.instance.signOut();
+                                    if (!context.mounted) return;
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(content: Text('Sesión cerrada')),
+                                    );
+                                  } catch (e) {
+                                    if (!context.mounted) return;
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(content: Text('Error al cerrar sesión: $e')),
+                                    );
+                                  }
+                                },
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          if (!isAdmin) const Text('Esta sección es exclusiva para administradores.'),
+                          if (_bulkLoading) const LinearProgressIndicator(),
+                          if (_bulkLog.isNotEmpty)
+                            Container(
+                              margin: const EdgeInsets.only(top: 8, bottom: 16),
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(8),
+                                color: Colors.black12,
+                              ),
+                              child: Text(_bulkLog),
+                            ),
+                          const Divider(),
+                        ],
+                      );
+                    },
+                  ),
+
+                  // ===== INVENTORY ADJUSTMENT (colapsable) =====
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    initiallyExpanded: _expPostTxn,
+                    onExpansionChanged: (v) => setState(() => _expPostTxn = v),
+                    title: const Text(
+                      'Post inventory transaction',
+                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                    ),
+                    childrenPadding: const EdgeInsets.only(top: 12, bottom: 4),
+                    children: [
+                      StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                        stream: productsStream,
+                        builder: (context, snap) {
+                          if (snap.connectionState == ConnectionState.waiting) {
+                            return const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 12),
+                              child: CircularProgressIndicator(),
+                            );
+                          }
+                          if (snap.hasError) {
+                            return Padding(
+                              padding: const EdgeInsets.only(bottom: 12),
+                              child: Text('Error loading products: ${snap.error}'),
+                            );
+                          }
+                          final items = snap.data?.docs ?? [];
+
+                          if (items.isEmpty) {
+                            return const Padding(
+                              padding: EdgeInsets.only(bottom: 12),
+                              child: Text(
+                                'No products yet. Use "Create product" below to add your first one.',
+                                style: TextStyle(fontStyle: FontStyle.italic),
+                              ),
+                            );
+                          }
+
+                          // Ensure current selection is valid
+                          final ids = items.map((d) => d.id).toList();
+                          final currentId =
+                              (selectedProductId != null && ids.contains(selectedProductId))
+                                  ? selectedProductId!
+                                  : ids.first;
+
+                          if (selectedProductId != currentId) {
+                            // keep state in sync if list changed
+                            selectedProductId = currentId;
+                          }
+
+                          final selectedDoc =
+                              items.firstWhere((e) => e.id == currentId).data();
+                          final available = (selectedDoc['available'] as num?)?.toInt() ?? 0;
+
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(children: [
+                                DropdownButton<String>(
+                                  value: currentId,
+                                  items: items.map((doc) {
+                                    final d = doc.data();
+                                    return DropdownMenuItem<String>(
+                                      value: doc.id,
+                                      child: Text(d['name'] ?? doc.id),
+                                    );
+                                  }).toList(),
+                                  onChanged: (v) => setState(() {
+                                    selectedProductId = v;
+                                    message = '';
+                                  }),
+                                ),
+                                const SizedBox(width: 16),
+                                Chip(label: Text('Available: $available')),
+                              ]),
+
+                              const SizedBox(height: 12),
+
+                              Row(children: [
+                                const Text('Quantity'),
+                                const SizedBox(width: 12),
+                                SizedBox(
+                                  width: 120,
+                                  child: TextField(
+                                    keyboardType: TextInputType.number,
+                                    decoration: const InputDecoration(
+                                      border: OutlineInputBorder(),
+                                    ),
+                                    onChanged: (v) => qty = int.tryParse(v) ?? 0,
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+
+                                // Add stock
+                                FilledButton.icon(
+                                  onPressed: (qty <= 0)
+                                      ? null
+                                      : () async {
+                                          final id = selectedProductId;
+                                          if (id == null) return;
+                                          try {
+                                            await postInventoryTxn(productId: id, qty: qty);
+                                            setState(() => message = '✅ Added +$qty to $id');
+                                          } catch (e) {
+                                            setState(() => message = 'Error: $e');
+                                          }
+                                        },
+                                  icon: const Icon(Icons.add),
+                                  label: const Text('Add'),
+                                ),
+                                const SizedBox(width: 8),
+
+                                // Remove stock
+                                OutlinedButton.icon(
+                                  onPressed: (qty <= 0)
+                                      ? null
+                                      : () async {
+                                          final id = selectedProductId;
+                                          if (id == null) return;
+                                          try {
+                                            await postInventoryTxn(productId: id, qty: -qty);
+                                            setState(() => message = '✅ Removed -$qty from $id');
+                                          } catch (e) {
+                                            setState(() => message = 'Error: $e');
+                                          }
+                                        },
+                                  icon: const Icon(Icons.remove),
+                                  label: const Text('Remove'),
+                                ),
+
+                                const SizedBox(width: 12),
+
+                                // Quick nudge buttons
+                                Wrap(spacing: 6, children: [
+                                  TextButton(
+                                    onPressed: () => setState(() => qty = 1),
+                                    child: const Text('+/-1'),
+                                  ),
+                                  TextButton(
+                                    onPressed: () => setState(() => qty = 5),
+                                    child: const Text('+/-5'),
+                                  ),
+                                  TextButton(
+                                    onPressed: () => setState(() => qty = 10),
+                                    child: const Text('+/-10'),
+                                  ),
+                                ]),
+                              ]),
+
+                              const SizedBox(height: 8),
+                              if (message.isNotEmpty) Text(message),
+                            ],
+                          );
+                        },
+                      ),
+                    ],
+                  ),
+
+                  const SizedBox(height: 24),
+                  const Divider(),
+
+                  // ===== CREATE PRODUCT (ADMIN UI) =====
+                  const SizedBox(height: 12),
+                  const ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    initiallyExpanded: false,
+                    title: Text(
+                      'Create product',
+                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                    ),
+                    children: [
+                      SizedBox(height: 8),
+                      AddProductForm(),
+                    ],
+                  ),
+
+                  const SizedBox(height: 24),
+                  const Divider(),
+
+                  // ===== PRODUCTS (MANAGE) colapsable =====
+                  const SizedBox(height: 12),
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    initiallyExpanded: _expManage,
+                    onExpansionChanged: (v) => setState(() => _expManage = v),
+                    title: const Text(
+                      'Products (Manage/Edit)',
+                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                    ),
+                    children: [
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        height: 520, // fixed height so the outer page remains scrollable
+                        child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                          stream: FirebaseFirestore.instance
+                              .collection('products')
+                              .orderBy('name')
+                              .limit(200)
+                              .snapshots(),
+                          builder: (context, snap) {
+                            if (snap.connectionState == ConnectionState.waiting) {
+                              return const Center(child: CircularProgressIndicator());
+                            }
+                            if (snap.hasError) {
+                              return Center(child: Text('Error: ${snap.error}'));
+                            }
+                            final docs = snap.data?.docs ?? [];
+                            if (docs.isEmpty) {
+                              return const Center(child: Text('No products yet'));
+                            }
+
+                            return ListView.separated(
+                              itemCount: docs.length,
+                              separatorBuilder: (_, __) => const Divider(height: 1),
+                              itemBuilder: (_, i) {
+                                final doc = docs[i];
+                                final data = doc.data();
+                                final name = (data['name'] as String?) ?? 'Unnamed';
+                                final priceText = _fmtPrice(data);
+                                final avail = (data['available'] as num?)?.toInt() ?? 0;
+                                final isActive = data['isActive'] == true;
+
+                                return ListTile(
+                                  title: Text(name),
+                                  subtitle: Text(
+                                    '$priceText • Available: $avail${isActive ? '' : ' • inactive'}',
+                                  ),
+                                  trailing: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      // EDIT button — opens sheet
+                                      IconButton(
+                                        tooltip: 'Edit',
+                                        icon: const Icon(Icons.edit),
+                                        onPressed: () => _openEditSheet(context, doc.id, data),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      // Admin-only delete button
+                                      AdminDeleteButton(
+                                        productId: doc.id,
+                                      ),
+                                    ],
+                                  ),
+                                );
                               },
-                            ),
-                          ],
+                            );
+                          },
                         ),
-                        const SizedBox(height: 8),
-                        if (!isAdmin)
-                          const Text('Esta sección es exclusiva para administradores.'),
-                        if (_bulkLoading) const LinearProgressIndicator(),
-                        if (_bulkLog.isNotEmpty)
-                          Container(
-                            margin: const EdgeInsets.only(top: 8, bottom: 16),
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(8),
-                              color: Colors.black12,
-                            ),
-                            child: Text(_bulkLog),
-                          ),
-                        const Divider(),
-                      ],
-                    );
-                  },
-                ),
+                      ),
+                    ],
+                  ),
 
-                // ===== INVENTORY ADJUSTMENT =====
-                const Text(
-                  'Post inventory transaction',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 12),
+                  const SizedBox(height: 24),
+                  const Divider(),
 
-                StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                  stream: productsStream,
-                  builder: (context, snap) {
-                    if (snap.connectionState == ConnectionState.waiting) {
-                      return const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 12),
-                        child: CircularProgressIndicator(),
-                      );
-                    }
-                    if (snap.hasError) {
-                      return Text('Error loading products: ${snap.error}');
-                    }
-                    final items = snap.data?.docs ?? [];
-
-                    if (items.isEmpty) {
-                      return const Text(
-                        'No products yet. Use "Create product" below to add your first one.',
-                        style: TextStyle(fontStyle: FontStyle.italic),
-                      );
-                    }
-
-                    // Ensure current selection is valid
-                    final ids = items.map((d) => d.id).toList();
-                    final currentId =
-                        (selectedProductId != null && ids.contains(selectedProductId))
-                            ? selectedProductId!
-                            : ids.first;
-
-                    if (selectedProductId != currentId) {
-                      // keep state in sync if list changed
-                      selectedProductId = currentId;
-                    }
-
-                    final selectedDoc =
-                        items.firstWhere((e) => e.id == currentId).data();
-                    final available = (selectedDoc['available'] as num?)?.toInt() ?? 0;
-
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(children: [
-                          DropdownButton<String>(
-                            value: currentId,
-                            items: items.map((doc) {
-                              final d = doc.data();
-                              return DropdownMenuItem<String>(
-                                value: doc.id,
-                                child: Text(d['name'] ?? doc.id),
+                  // ===== RECENT TRANSACTIONS colapsable =====
+                  const SizedBox(height: 12),
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    initiallyExpanded: _expRecent,
+                    onExpansionChanged: (v) => setState(() => _expRecent = v),
+                    title: const Text('Recent transactions (last 20)'),
+                    children: [
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        height: 480,
+                        child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
+                          stream: FirebaseFirestore.instance
+                              .collection('inventory_transactions')
+                              .orderBy('timestamp', descending: true)
+                              .limit(20)
+                              .snapshots(),
+                          builder: (context, snap) {
+                            if (snap.connectionState == ConnectionState.waiting) {
+                              return const Center(child: CircularProgressIndicator());
+                            }
+                            if (snap.hasError) {
+                              return Center(
+                                child: Text('Error loading transactions: ${snap.error}'),
                               );
-                            }).toList(),
-                            onChanged: (v) => setState(() {
-                              selectedProductId = v;
-                              message = '';
-                            }),
-                          ),
-                          const SizedBox(width: 16),
-                          Chip(label: Text('Available: $available')),
-                        ]),
-
-                        const SizedBox(height: 12),
-
-                        Row(children: [
-                          const Text('Quantity'),
-                          const SizedBox(width: 12),
-                          SizedBox(
-                            width: 120,
-                            child: TextField(
-                              keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(
-                                border: OutlineInputBorder(),
-                              ),
-                              onChanged: (v) => qty = int.tryParse(v) ?? 0,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-
-                          // Add stock
-                          FilledButton.icon(
-                            onPressed: (qty <= 0)
-                                ? null
-                                : () async {
-                                    final id = selectedProductId;
-                                    if (id == null) return;
-                                    try {
-                                      await postInventoryTxn(productId: id, qty: qty);
-                                      setState(() => message = '✅ Added +$qty to $id');
-                                    } catch (e) {
-                                      setState(() => message = 'Error: $e');
-                                    }
-                                  },
-                            icon: const Icon(Icons.add),
-                            label: const Text('Add'),
-                          ),
-                          const SizedBox(width: 8),
-
-                          // Remove stock
-                          OutlinedButton.icon(
-                            onPressed: (qty <= 0)
-                                ? null
-                                : () async {
-                                    final id = selectedProductId;
-                                    if (id == null) return;
-                                    try {
-                                      await postInventoryTxn(productId: id, qty: -qty);
-                                      setState(() => message = '✅ Removed -$qty from $id');
-                                    } catch (e) {
-                                      setState(() => message = 'Error: $e');
-                                    }
-                                  },
-                            icon: const Icon(Icons.remove),
-                            label: const Text('Remove'),
-                          ),
-
-                          const SizedBox(width: 12),
-
-                          // Quick nudge buttons
-                          Wrap(spacing: 6, children: [
-                            TextButton(
-                              onPressed: () => setState(() => qty = 1),
-                              child: const Text('+/-1'),
-                            ),
-                            TextButton(
-                              onPressed: () => setState(() => qty = 5),
-                              child: const Text('+/-5'),
-                            ),
-                            TextButton(
-                              onPressed: () => setState(() => qty = 10),
-                              child: const Text('+/-10'),
-                            ),
-                          ]),
-                        ]),
-
-                        const SizedBox(height: 8),
-                        if (message.isNotEmpty) Text(message),
-                      ],
-                    );
-                  },
-                ),
-
-                const SizedBox(height: 24),
-                const Divider(),
-
-                // ===== CREATE PRODUCT (ADMIN UI) =====
-                const SizedBox(height: 12),
-                const ExpansionTile(
-                  tilePadding: EdgeInsets.zero,
-                  initiallyExpanded: false,
-                  title: Text(
-                    'Create product',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                            }
+                            final docs = snap.data?.docs ?? [];
+                            if (docs.isEmpty) {
+                              return const Center(child: Text('No transactions yet'));
+                            }
+                            return ListView.separated(
+                              itemCount: docs.length,
+                              separatorBuilder: (_, __) => const Divider(height: 1),
+                              itemBuilder: (_, i) {
+                                final d = docs[i].data();
+                                final when = (d['timestamp'] as Timestamp?)?.toDate().toLocal().toString();
+                                return ListTile(
+                                  title: Text('Product: ${d['productId']}  |  Qty: ${d['qty']}'),
+                                  subtitle: Text('Type: ${d['type']}  •  ${d['locationId'] ?? 'default'}'),
+                                  trailing: Text(when ?? ''),
+                                );
+                              },
+                            );
+                          },
+                        ),
+                      ),
+                    ],
                   ),
-                  children: [
-                    SizedBox(height: 8),
-                    AddProductForm(),
-                  ],
-                ),
-
-                const SizedBox(height: 24),
-                const Divider(),
-                const SizedBox(height: 12),
-
-                // ===== PRODUCTS (MANAGE) =====
-                const Text(
-                  'Products (manage)',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 8),
-                SizedBox(
-                  height: 520, // fixed height so the outer page remains scrollable
-                  child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                    stream: FirebaseFirestore.instance
-                        .collection('products')
-                        .orderBy('name')
-                        .limit(200)
-                        .snapshots(),
-                    builder: (context, snap) {
-                      if (snap.connectionState == ConnectionState.waiting) {
-                        return const Center(child: CircularProgressIndicator());
-                      }
-                      if (snap.hasError) {
-                        return Center(child: Text('Error: ${snap.error}'));
-                      }
-                      final docs = snap.data?.docs ?? [];
-                      if (docs.isEmpty) {
-                        return const Center(child: Text('No products yet'));
-                      }
-
-                      return ListView.separated(
-                        itemCount: docs.length,
-                        separatorBuilder: (_, __) => const Divider(height: 1),
-                        itemBuilder: (_, i) {
-                          final doc = docs[i];
-                          final data = doc.data();
-                          final name = (data['name'] as String?) ?? 'Unnamed';
-                          final priceText = _fmtPrice(data);
-                          final avail = (data['available'] as num?)?.toInt() ?? 0;
-                          final isActive = data['isActive'] == true;
-
-                          return ListTile(
-                            title: Text(name),
-                            subtitle: Text(
-                              '$priceText • Available: $avail${isActive ? '' : ' • inactive'}',
-                            ),
-                            trailing: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                // EDIT button — opens sheet
-                                IconButton(
-                                  tooltip: 'Edit',
-                                  icon: const Icon(Icons.edit),
-                                  onPressed: () => _openEditSheet(context, doc.id, data),
-                                ),
-                                const SizedBox(width: 4),
-                                // Admin-only delete button
-                                AdminDeleteButton(
-                                  productId: doc.id,
-                                  // bucketGsUrl: 'gs://inventory-mvp-benja.appspot.com', // opcional override
-                                ),
-                              ],
-                            ),
-                          );
-                        },
-                      );
-                    },
-                  ),
-                ),
-
-                const SizedBox(height: 24),
-                const Divider(),
-                const SizedBox(height: 12),
-
-                // ===== RECENT TRANSACTIONS =====
-                const Text('Recent transactions (last 20)'),
-                const SizedBox(height: 8),
-
-                // Fixed height inside the scroll view
-                SizedBox(
-                  height: 480,
-                  child: StreamBuilder<QuerySnapshot<Map<String, dynamic>>>(
-                    stream: FirebaseFirestore.instance
-                        .collection('inventory_transactions')
-                        .orderBy('timestamp', descending: true)
-                        .limit(20)
-                        .snapshots(),
-                    builder: (context, snap) {
-                      if (snap.connectionState == ConnectionState.waiting) {
-                        return const Center(child: CircularProgressIndicator());
-                      }
-                      if (snap.hasError) {
-                        return Center(
-                          child: Text('Error loading transactions: ${snap.error}'),
-                        );
-                      }
-                      final docs = snap.data?.docs ?? [];
-                      if (docs.isEmpty) {
-                        return const Center(child: Text('No transactions yet'));
-                      }
-                      return ListView.separated(
-                        itemCount: docs.length,
-                        separatorBuilder: (_, __) => const Divider(height: 1),
-                        itemBuilder: (_, i) {
-                          final d = docs[i].data();
-                          final when = (d['timestamp'] as Timestamp?)
-                              ?.toDate()
-                              .toLocal()
-                              .toString();
-                          return ListTile(
-                            title: Text('Product: ${d['productId']}  |  Qty: ${d['qty']}'),
-                            subtitle: Text('Type: ${d['type']}  •  ${d['locationId'] ?? 'default'}'),
-                            trailing: Text(when ?? ''),
-                          );
-                        },
-                      );
-                    },
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -535,7 +628,8 @@ class _AdminPageState extends State<AdminPage> {
           : (((product['price'] ?? 0) as num).toDouble()).toStringAsFixed(2),
     );
     final skuC = TextEditingController(text: (product['sku'] ?? productId).toString());
-    final categoryC = TextEditingController(text: (product['category'] ?? product['categoryId'] ?? '').toString());
+    final categoryC =
+        TextEditingController(text: (product['category'] ?? product['categoryId'] ?? '').toString());
     final tagsC = TextEditingController(
       text: product['tags'] is List ? (product['tags'] as List).join(',') : '',
     );
@@ -572,11 +666,8 @@ class _AdminPageState extends State<AdminPage> {
               final priceNum = double.tryParse(priceStr) ?? 0.0;
               final priceCentsNew = (priceNum * 100).round();
               final category = categoryC.text.trim();
-              final tags = tagsC.text
-                  .split(',')
-                  .map((s) => s.trim())
-                  .where((s) => s.isNotEmpty)
-                  .toList();
+              final tags =
+                  tagsC.text.split(',').map((s) => s.trim()).where((s) => s.isNotEmpty).toList();
 
               final docRef = FirebaseFirestore.instance.collection('products').doc(productId);
 
@@ -587,7 +678,6 @@ class _AdminPageState extends State<AdminPage> {
                   productId: productId,
                   bytes: pickedBytes!,
                   filename: pickedFilename!,
-                  // bucketGsUrl: 'gs://inventory-mvp-benja.appspot.com', // opcional
                 );
               }
 
@@ -648,7 +738,10 @@ class _AdminPageState extends State<AdminPage> {
                   const SizedBox(height: 12),
                   TextField(controller: nameC, decoration: const InputDecoration(labelText: 'Name')),
                   const SizedBox(height: 8),
-                  TextField(controller: descC, decoration: const InputDecoration(labelText: 'Description'), maxLines: 3),
+                  TextField(
+                      controller: descC,
+                      decoration: const InputDecoration(labelText: 'Description'),
+                      maxLines: 3),
                   const SizedBox(height: 8),
                   TextField(
                     controller: priceC,
@@ -658,13 +751,20 @@ class _AdminPageState extends State<AdminPage> {
                   const SizedBox(height: 8),
                   Row(
                     children: [
-                      Expanded(child: TextField(controller: skuC, decoration: const InputDecoration(labelText: 'SKU'))),
+                      Expanded(
+                          child: TextField(
+                              controller: skuC, decoration: const InputDecoration(labelText: 'SKU'))),
                       const SizedBox(width: 8),
-                      Expanded(child: TextField(controller: categoryC, decoration: const InputDecoration(labelText: 'Category'))),
+                      Expanded(
+                          child: TextField(
+                              controller: categoryC,
+                              decoration: const InputDecoration(labelText: 'Category'))),
                     ],
                   ),
                   const SizedBox(height: 8),
-                  TextField(controller: tagsC, decoration: const InputDecoration(labelText: 'Tags (comma-separated)')),
+                  TextField(
+                      controller: tagsC,
+                      decoration: const InputDecoration(labelText: 'Tags (comma-separated)')),
                   const SizedBox(height: 8),
                   Row(
                     children: [

@@ -2,11 +2,14 @@
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 
+// ⬇️ IMPORTA el shell con pestañas para admins (Catálogo + Admin)
+import 'package:inventory_mvp/src/pages/admin_shell_page.dart';
+
 /// Puerta de autenticación muy simple:
-/// - Si hay sesión -> muestra [child]
+/// - Si hay sesión -> muestra [child] (cliente) o AdminShellPage (si role=admin)
 /// - Si no -> muestra formulario email/password
 class AuthGate extends StatefulWidget {
-  final Widget child;
+  final Widget child; // Vista para usuarios no-admin (tu flujo actual)
 
   const AuthGate({super.key, required this.child});
 
@@ -30,6 +33,12 @@ class _AuthGateState extends State<AuthGate> {
     super.dispose();
   }
 
+  Future<void> _refreshClaims() async {
+    try {
+      await FirebaseAuth.instance.currentUser?.getIdToken(true);
+    } catch (_) {}
+  }
+
   Future<void> _signIn() async {
     setState(() {
       _busy = true;
@@ -40,6 +49,7 @@ class _AuthGateState extends State<AuthGate> {
         email: _email.text.trim(),
         password: _pass.text,
       );
+      await _refreshClaims(); // 🔄 asegura claims frescos post-login
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Signed in')),
@@ -63,6 +73,7 @@ class _AuthGateState extends State<AuthGate> {
         email: _email.text.trim(),
         password: _pass.text,
       );
+      await _refreshClaims(); // 🔄 asegura claims frescos post-signup
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Account created')),
@@ -101,6 +112,16 @@ class _AuthGateState extends State<AuthGate> {
     }
   }
 
+  Future<String?> _getRole(User u) async {
+    try {
+      // Asegura token/claims actualizados
+      final token = await u.getIdTokenResult(true);
+      final role = token.claims?['role'];
+      if (role is String) return role;
+    } catch (_) {}
+    return null;
+  }
+
   @override
   Widget build(BuildContext context) {
     return StreamBuilder<User?>(
@@ -113,8 +134,24 @@ class _AuthGateState extends State<AuthGate> {
         }
         final user = snap.data;
         if (user != null) {
-          // Sesión activa -> muestra la app real
-          return widget.child;
+          // Si hay sesión, resolvemos rol (admin vs cliente)
+          return FutureBuilder<String?>(
+            future: _getRole(user),
+            builder: (context, roleSnap) {
+              if (roleSnap.connectionState == ConnectionState.waiting) {
+                return const Scaffold(
+                  body: Center(child: CircularProgressIndicator()),
+                );
+              }
+              final role = roleSnap.data ?? '';
+              if (role == 'admin') {
+                // 🔐 Admin: muestra el shell con pestañas Catálogo + Admin
+                return const AdminShellPage();
+              }
+              // Cliente u otro rol: muestra el child actual (no se rompe nada)
+              return widget.child;
+            },
+          );
         }
 
         // Formulario de login / signup

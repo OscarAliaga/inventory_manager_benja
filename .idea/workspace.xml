@@ -4,30 +4,18 @@
     <option name="autoReloadType" value="SELECTIVE" />
   </component>
   <component name="ChangeListManager">
-    <list default="true" id="6d871a4d-668f-4648-a407-ac691e126df9" name="Changes" comment="">
-      <change afterPath="$PROJECT_DIR$/inventory_mvp/cors.json" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/inventory_mvp/firebase-admin-tools/setAdmin.js" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/controllers/cart_controller.dart" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/pages/admin_requests_page.dart" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/pages/catalog_cart_request_page.dart" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/services/requests_service.dart" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/utils/file_parser.dart" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/widgets/admin_delete_button.dart" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/widgets/auth_gate.dart" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/widgets/cart_summary_sheet.dart" afterDir="false" />
-      <change afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/widgets/product_image_uploader.dart" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/.idea/libraries/Dart_Packages.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/libraries/Dart_Packages.xml" afterDir="false" />
+    <list default="true" id="6d871a4d-668f-4648-a407-ac691e126df9" name="Changes" comment="Habilitación de envío de pedidos y registro de pedidos">
+      <change afterPath="$PROJECT_DIR$/firestore.indexes.json" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/pages/admin_home_router.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/pages/admin_shell_page.dart" afterDir="false" />
+      <change afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/widgets/requests_badge.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/.idea/Inventory manager app.iml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/Inventory manager app.iml" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/.idea/workspace.xml" beforeDir="false" afterPath="$PROJECT_DIR$/.idea/workspace.xml" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/functions/lib/main.dart" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/inventory_mvp/lib/firebase_options.dart" beforeDir="false" afterPath="$PROJECT_DIR$/inventory_mvp/lib/firebase_options.dart" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/inventory_mvp/lib/main.dart" beforeDir="false" afterPath="$PROJECT_DIR$/inventory_mvp/lib/main.dart" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/inventory_mvp/lib/src/auth_gate.dart" beforeDir="false" />
-      <change beforePath="$PROJECT_DIR$/inventory_mvp/lib/src/pages/add_product_form.dart" beforeDir="false" afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/pages/add_product_form.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/firebase.json" beforeDir="false" afterPath="$PROJECT_DIR$/firebase.json" afterDir="false" />
       <change beforePath="$PROJECT_DIR$/inventory_mvp/lib/src/pages/admin_page.dart" beforeDir="false" afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/pages/admin_page.dart" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/inventory_mvp/lib/src/pages/catalog_page.dart" beforeDir="false" afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/pages/catalog_page.dart" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/inventory_mvp/lib/src/pages/product_details_page.dart" beforeDir="false" afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/pages/product_details_page.dart" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/inventory_mvp/lib/src/services/inventory_service.dart" beforeDir="false" afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/services/inventory_service.dart" afterDir="false" />
-      <change beforePath="$PROJECT_DIR$/inventory_mvp/pubspec.yaml" beforeDir="false" afterPath="$PROJECT_DIR$/inventory_mvp/pubspec.yaml" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/inventory_mvp/lib/src/pages/admin_requests_page.dart" beforeDir="false" afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/pages/admin_requests_page.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/inventory_mvp/lib/src/services/requests_service.dart" beforeDir="false" afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/services/requests_service.dart" afterDir="false" />
+      <change beforePath="$PROJECT_DIR$/inventory_mvp/lib/src/widgets/auth_gate.dart" beforeDir="false" afterPath="$PROJECT_DIR$/inventory_mvp/lib/src/widgets/auth_gate.dart" afterDir="false" />
     </list>
     <option name="SHOW_DIALOG" value="false" />
     <option name="HIGHLIGHT_CONFLICTS" value="true" />
@@ -49,6 +37,9 @@
     &quot;accountId&quot;: &quot;c2c4eb92-f26b-40f8-94d4-f47273517512&quot;
   }
 }</component>
+  <component name="HighlightingSettingsPerFile">
+    <setting file="file://$PROJECT_DIR$/firebase.json" root0="FORCE_HIGHLIGHTING" />
+  </component>
   <component name="ProjectColorInfo">{
   &quot;associatedIndex&quot;: 8
 }</component>
@@ -103,11 +94,37 @@
       <workItem from="1755361485532" duration="40812000" />
       <workItem from="1755456739585" duration="2894000" />
       <workItem from="1755999837247" duration="11995000" />
-      <workItem from="1756517612644" duration="10891000" />
+      <workItem from="1756517612644" duration="15671000" />
+      <workItem from="1756563331101" duration="195000" />
+      <workItem from="1756563534033" duration="4935000" />
     </task>
+    <task id="LOCAL-00001" summary="Habilitación de envío de pedidos y registro de pedidos">
+      <option name="closed" value="true" />
+      <created>1756528944236</created>
+      <option name="number" value="00001" />
+      <option name="presentableId" value="LOCAL-00001" />
+      <option name="project" value="LOCAL" />
+      <updated>1756528944236</updated>
+    </task>
+    <task id="LOCAL-00002" summary="Habilitación de envío de pedidos y registro de pedidos">
+      <option name="closed" value="true" />
+      <created>1756528999653</created>
+      <option name="number" value="00002" />
+      <option name="presentableId" value="LOCAL-00002" />
+      <option name="project" value="LOCAL" />
+      <updated>1756528999653</updated>
+    </task>
+    <option name="localTasksCounter" value="3" />
     <servers />
   </component>
   <component name="TypeScriptGeneratedFilesManager">
     <option name="version" value="3" />
+  </component>
+  <component name="UnknownFeatures">
+    <option featureType="com.intellij.fileTypeFactory" implementationName="firestore.indexes.json" />
+  </component>
+  <component name="VcsManagerConfiguration">
+    <MESSAGE value="Habilitación de envío de pedidos y registro de pedidos" />
+    <option name="LAST_COMMIT_MESSAGE" value="Habilitación de envío de pedidos y registro de pedidos" />
   </component>
 </project>

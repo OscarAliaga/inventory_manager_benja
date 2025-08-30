@@ -3,60 +3,89 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 
-/// Envía el carrito del usuario autenticado como un "request" en /requests,
-/// cumpliendo ESTRICTAMENTE tus reglas de seguridad:
-/// keys permitidas: ["userId","status","items","totalCents","note","createdAt","updatedAt"]
-/// items[i]: { productId(string), name(string), priceCents(int>=0), qty(int>0),
-///             lineTotalCents(int>=0), [imageUrl(string opcional)] }
-///
-/// Estrategia:
-/// - Lee /carts/{uid}/items
-/// - Para cada item, usa name/priceCents del carrito si existen; si faltan, los busca en /products/{productId}
-/// - Prefetch de products por lotes (whereIn / chunks de 10)
-/// - Calcula lineTotalCents y totalCents como enteros
-/// - Crea /requests con serverTimestamp()
 class RequestsService {
-  final FirebaseFirestore _db;
-  final FirebaseAuth _auth;
-
-  RequestsService({
+  // ===== Singleton =====
+  RequestsService._({
     FirebaseFirestore? db,
     FirebaseAuth? auth,
   })  : _db = db ?? FirebaseFirestore.instance,
         _auth = auth ?? FirebaseAuth.instance;
 
-  Future<String> submitCartAsRequest({String note = ''}) async {
-    final uid = _auth.currentUser?.uid;
-    if (uid == null) {
-      throw Exception('Debes iniciar sesión para enviar el pedido.');
+  static final instance = RequestsService._();
+
+  /// Permite seguir usando `RequestsService()` sin romper código existente.
+  factory RequestsService() => instance;
+
+  final FirebaseFirestore _db;
+  final FirebaseAuth _auth;
+
+  // ========= HISTORIAL de pedidos del usuario =========
+  Stream<QuerySnapshot<Map<String, dynamic>>> myRequestsStream({
+    String? uid,
+    List<String>? statusIn,
+    int limit = 100,
+  }) {
+    final _uid = uid ?? _auth.currentUser?.uid;
+    if (_uid == null) {
+      return const Stream<QuerySnapshot<Map<String, dynamic>>>.empty();
     }
+
+    Query<Map<String, dynamic>> q =
+        _db.collection('requests').where('userId', isEqualTo: _uid);
+
+    if (statusIn != null && statusIn.isNotEmpty) {
+      q = q.where('status', whereIn: statusIn);
+    }
+
+    return q.orderBy('createdAt', descending: true).limit(limit).snapshots();
+  }
+
+  // ========= BANDEJA de pedidos nuevos =========
+  Stream<QuerySnapshot<Map<String, dynamic>>> submittedRequestsStream({int limit = 100}) {
+    return _db
+        .collection('requests')
+        .where('status', isEqualTo: 'submitted')
+        .orderBy('createdAt', descending: true)
+        .limit(limit)
+        .snapshots();
+  }
+
+  Stream<int> submittedCountStream() {
+    return submittedRequestsStream(limit: 200).map((qs) => qs.size);
+  }
+
+  Future<void> updateStatus({
+    required String requestId,
+    required String nextStatus,
+  }) async {
+    await _db.collection('requests').doc(requestId).update({
+      'status': nextStatus,
+      'updatedAt': FieldValue.serverTimestamp(),
+    });
+  }
+
+  // ========= ENVIAR carrito como pedido =========
+  Future<String> submitCartAsRequest({
+    String note = '',
+    bool clearCart = false,
+  }) async {
+    final uid = _auth.currentUser?.uid;
+    if (uid == null) throw Exception('Debes iniciar sesión para enviar el pedido.');
     final email = _auth.currentUser?.email ?? '';
 
-    // Refresca el idToken para evitar reglas fallando por claims/estado viejo
     try {
       await _auth.currentUser?.getIdToken(true);
     } catch (_) {}
 
-    debugPrint('[REQ] submitCartAsRequest → uid=$uid, note="${note.trim()}"');
+    debugPrint('[REQ] submitCartAsRequest → uid=$uid, note="${note.trim()}", clearCart=$clearCart');
 
     // 1) Leer items del carrito
-    final itemsSnap =
-        await _db.collection('carts').doc(uid).collection('items').get();
+    final itemsSnap = await _db.collection('carts').doc(uid).collection('items').get();
+    if (itemsSnap.docs.isEmpty) throw Exception('Tu carrito está vacío.');
+    if (itemsSnap.docs.length > 200) throw Exception('Máximo 200 ítems por pedido.');
 
-    debugPrint('[REQ] cart items = ${itemsSnap.docs.length}');
-    if (itemsSnap.docs.isEmpty) {
-      throw Exception('Tu carrito está vacío.');
-    }
-    if (itemsSnap.docs.length > 200) {
-      throw Exception('Máximo 200 ítems por pedido.');
-    }
-
-    // --- Prefetch de products en lotes ---
-    final productIds = <String>[];
-    for (final d in itemsSnap.docs) {
-      productIds.add(d.id); // cada docId es productId
-    }
-
+    // 2) Prefetch de products
+    final productIds = itemsSnap.docs.map((d) => d.id).toList();
     List<List<String>> _chunk(List<String> ids, int size) {
       final out = <List<String>>[];
       for (var i = 0; i < ids.length; i += size) {
@@ -76,64 +105,40 @@ class RequestsService {
         prodMap[doc.id] = doc.data();
       }
     }
-    debugPrint('[REQ] prefetched products = ${prodMap.length}');
 
-    // 2) Normalizar ítems al shape exigido por las reglas
+    // 3) Normalizar ítems
     final items = <Map<String, dynamic>>[];
     int totalCents = 0;
 
     for (final doc in itemsSnap.docs) {
       final data = doc.data();
-
       final productId = (data['productId'] ?? doc.id).toString().trim();
-      if (productId.isEmpty) {
-        throw Exception('Ítem inválido: productId vacío.');
-      }
+      if (productId.isEmpty) throw Exception('Ítem inválido: productId vacío.');
 
-      final qtyRaw = data['qty'];
-      final qty = (qtyRaw is int) ? qtyRaw : (qtyRaw is num ? qtyRaw.toInt() : 0);
-      if (qty <= 0) {
-        throw Exception('Ítem inválido: qty debe ser > 0.');
-      }
+      final qty = (data['qty'] is int)
+          ? data['qty'] as int
+          : (data['qty'] is num ? (data['qty'] as num).toInt() : 0);
+      if (qty <= 0) throw Exception('Ítem inválido: qty debe ser > 0.');
 
       String name = (data['name'] ?? '').toString().trim();
-      int? priceCents;
+      int? priceCents = (data['priceCents'] is num)
+          ? (data['priceCents'] as num).toInt()
+          : null;
 
-      final priceRaw = data['priceCents'];
-      if (priceRaw is int) {
-        priceCents = priceRaw;
-      } else if (priceRaw is num) {
-        priceCents = priceRaw.toInt();
-      }
-
-      // Si faltan, traer de /products (prefetched o lectura puntual)
+      // Fallback a /products si faltan campos
       if (name.isEmpty || priceCents == null) {
-        final p = prodMap[productId];
-        if (p == null) {
-          final prodSnap = await _db.collection('products').doc(productId).get();
-          if (!prodSnap.exists) {
-            throw Exception('Producto $productId no existe.');
-          }
-          prodMap[productId] = prodSnap.data() ?? <String, dynamic>{};
-        }
-        final pp = prodMap[productId] ?? {};
-        if (name.isEmpty) {
-          name = (pp['name'] ?? '').toString().trim();
-        }
-        if (priceCents == null) {
-          final pc = pp['priceCents'];
-          if (pc is int) {
-            priceCents = pc;
-          } else if (pp['price'] is num) {
-            final priceDec = (pp['price'] as num).toDouble();
-            priceCents = (priceDec * 100).round();
-          }
+        final p = prodMap[productId] ??
+            (await _db.collection('products').doc(productId).get()).data() ??
+            {};
+        if (name.isEmpty) name = (p['name'] ?? '').toString().trim();
+        if (priceCents == null && p['priceCents'] is int) {
+          priceCents = p['priceCents'];
+        } else if (priceCents == null && p['price'] is num) {
+          priceCents = ((p['price'] as num).toDouble() * 100).round();
         }
       }
 
-      if (name.isEmpty) {
-        throw Exception('Ítem inválido ($productId): name vacío.');
-      }
+      if (name.isEmpty) throw Exception('Ítem inválido ($productId): name vacío.');
       if (priceCents == null || priceCents < 0) {
         throw Exception('Ítem inválido ($productId): priceCents no válido.');
       }
@@ -141,7 +146,7 @@ class RequestsService {
       final lineTotalCents = priceCents * qty;
       totalCents += lineTotalCents;
 
-      final item = <String, dynamic>{
+      final item = {
         'productId': productId,
         'name': name,
         'priceCents': priceCents,
@@ -149,9 +154,8 @@ class RequestsService {
         'lineTotalCents': lineTotalCents,
       };
 
-      // imageUrl opcional: carrito -> products.images[0].url -> products.imageUrl
-      if (data['imageUrl'] is String &&
-          (data['imageUrl'] as String).trim().isNotEmpty) {
+      // imageUrl opcional
+      if (data['imageUrl'] is String && (data['imageUrl'] as String).trim().isNotEmpty) {
         item['imageUrl'] = (data['imageUrl'] as String).trim();
       } else {
         final pp = prodMap[productId] ?? {};
@@ -159,26 +163,18 @@ class RequestsService {
         if (images.isNotEmpty &&
             images.first is Map &&
             (images.first as Map)['url'] is String) {
-          final url = (images.first as Map)['url'] as String;
-          if (url.trim().isNotEmpty) {
-            item['imageUrl'] = url.trim();
-          }
-        } else if (pp['imageUrl'] is String &&
-            (pp['imageUrl'] as String).trim().isNotEmpty) {
+          item['imageUrl'] = (images.first as Map)['url'];
+        } else if (pp['imageUrl'] is String && (pp['imageUrl'] as String).trim().isNotEmpty) {
           item['imageUrl'] = (pp['imageUrl'] as String).trim();
         }
       }
 
       items.add(item);
-      debugPrint(
-          '[REQ] item → pid=$productId, name="$name", qty=$qty, priceCents=$priceCents, line=$lineTotalCents');
     }
 
-    debugPrint('[REQ] totalCents = $totalCents, itemsCount = ${items.length}');
-
-    // 3) Construir payload EXACTO (sin campos extra)
+    // 4) Construir payload exacto
     final now = FieldValue.serverTimestamp();
-    final payload = <String, dynamic>{
+    final payload = {
       'userId': uid,
       'status': 'submitted',
       'items': items,
@@ -188,23 +184,17 @@ class RequestsService {
       'updatedAt': now,
     };
 
-    debugPrint('[REQ] payload keys = ${payload.keys.toList()}');
-
-    // 4) Crear el request (capturamos errores para log útil y rethrow)
+    // 5) Guardar en Firestore
     String requestId;
     try {
       final docRef = await _db.collection('requests').add(payload);
       requestId = docRef.id;
-      debugPrint('[REQ] created request id=$requestId');
-    } on FirebaseException catch (e) {
-      debugPrint('🔥 Firestore add(requests) failed: code=${e.code} message=${e.message}');
-      rethrow;
     } catch (e) {
-      debugPrint('🔥 Firestore add(requests) failed (generic): $e');
+      debugPrint('🔥 Firestore add(requests) failed: $e');
       rethrow;
     }
 
-    // 5) Enviar email de confirmación (opcional, si hay email y extensión instalada)
+    // 6) Email confirmación opcional
     try {
       if (email.isNotEmpty) {
         await _sendConfirmationEmail(
@@ -214,23 +204,27 @@ class RequestsService {
           totalCents: totalCents,
           note: note.trim(),
         );
-      } else {
-        debugPrint('[REQ] skip email: user has no email on auth profile.');
       }
     } catch (e) {
-      // No romper el flujo si /mail no está permitido/instalado.
       debugPrint('⚠️ email send skipped/failed: $e');
+    }
+
+    // 7) Clear cart opcional
+    if (clearCart) {
+      try {
+        await _clearMyCart(uid);
+      } catch (e) {
+        debugPrint('⚠️ clear cart failed: $e');
+      }
     }
 
     return requestId;
   }
 
-  /// Escribe un request mínimo válido (para diagnosticar reglas "permission-denied").
+  // ========= Helpers =========
   Future<String> diagnosticMinimalRequestWrite() async {
     final uid = _auth.currentUser?.uid;
-    if (uid == null) {
-      throw Exception('No hay sesión activa.');
-    }
+    if (uid == null) throw Exception('No hay sesión activa.');
     try {
       await _auth.currentUser?.getIdToken(true);
     } catch (_) {}
@@ -253,20 +247,9 @@ class RequestsService {
       'updatedAt': FieldValue.serverTimestamp(),
     };
 
-    try {
-      final docRef = await _db.collection('requests').add(payload);
-      debugPrint('✅ diagnosticMinimalRequestWrite OK → id=${docRef.id}');
-      return docRef.id;
-    } on FirebaseException catch (e) {
-      debugPrint('❌ diagnosticMinimalRequestWrite FAIL: code=${e.code} message=${e.message}');
-      rethrow;
-    } catch (e) {
-      debugPrint('❌ diagnosticMinimalRequestWrite FAIL (generic): $e');
-      rethrow;
-    }
+    final docRef = await _db.collection('requests').add(payload);
+    return docRef.id;
   }
-
-  // -------------------- Email helpers --------------------
 
   Future<void> _sendConfirmationEmail({
     required String toEmail,
@@ -275,8 +258,8 @@ class RequestsService {
     required int totalCents,
     String? note,
   }) async {
-    final text = _buildTextEmail(requestId: requestId, items: items, totalCents: totalCents, note: note);
-    final html = _buildHtmlEmail(requestId: requestId, items: items, totalCents: totalCents, note: note);
+    final text = _buildTextEmail(requestId, items, totalCents, note);
+    final html = _buildHtmlEmail(requestId, items, totalCents, note);
 
     await _db.collection('mail').add({
       'to': toEmail,
@@ -287,64 +270,49 @@ class RequestsService {
       },
       'createdAt': FieldValue.serverTimestamp(),
     });
-    debugPrint('[REQ] mail queued to $toEmail for request $requestId');
   }
 
-  String _buildTextEmail({
-    required String requestId,
-    required List<Map<String, dynamic>> items,
-    required int totalCents,
-    String? note,
-  }) {
+  String _buildTextEmail(
+      String requestId, List<Map<String, dynamic>> items, int totalCents, String? note) {
     final sb = StringBuffer();
     sb.writeln('¡Gracias por tu pedido!');
-    sb.writeln('N° de pedido: $requestId');
-    sb.writeln('');
-    sb.writeln('Resumen:');
+    sb.writeln('N° de pedido: $requestId\n');
     for (final it in items) {
-      final n = (it['name'] ?? '').toString();
-      final q = (it['qty'] as int?) ?? 0;
-      final lt = (it['lineTotalCents'] as int?) ?? 0;
-      final amount = (lt / 100).toStringAsFixed(2);
-      sb.writeln('• $n × $q — \$$amount');
+      sb.writeln('• ${it['name']} × ${it['qty']} — \$${((it['lineTotalCents'] as int) / 100).toStringAsFixed(2)}');
     }
-    sb.writeln('');
-    sb.writeln('Total: \$${(totalCents / 100).toStringAsFixed(2)}');
-    if (note != null && note.isNotEmpty) {
-      sb.writeln('Nota: $note');
-    }
+    sb.writeln('\nTotal: \$${(totalCents / 100).toStringAsFixed(2)}');
+    if (note != null && note.isNotEmpty) sb.writeln('Nota: $note');
     return sb.toString();
   }
 
-  String _buildHtmlEmail({
-    required String requestId,
-    required List<Map<String, dynamic>> items,
-    required int totalCents,
-    String? note,
-  }) {
+  String _buildHtmlEmail(
+      String requestId, List<Map<String, dynamic>> items, int totalCents, String? note) {
     final itemsHtml = items.map((it) {
-      final n = _escapeHtml((it['name'] ?? '').toString());
-      final q = (it['qty'] as int?) ?? 0;
-      final lt = (it['lineTotalCents'] as int?) ?? 0;
-      final amount = (lt / 100).toStringAsFixed(2);
-      return '<li>$n × $q — <strong>\$$amount</strong></li>';
+      return '<li>${it['name']} × ${it['qty']} — <strong>\$${((it['lineTotalCents'] as int) / 100).toStringAsFixed(2)}</strong></li>';
     }).join();
-
-    final noteHtml = (note != null && note.isNotEmpty)
-        ? '<p><strong>Nota:</strong> ${_escapeHtml(note)}</p>'
-        : '';
-
+    final noteHtml =
+        (note != null && note.isNotEmpty) ? '<p><strong>Nota:</strong> $note</p>' : '';
     return '''
       <h2>¡Gracias por tu pedido!</h2>
       <p><strong>N° de pedido:</strong> $requestId</p>
-      <h3>Resumen</h3>
       <ul>$itemsHtml</ul>
       <p><strong>Total:</strong> \$${(totalCents / 100).toStringAsFixed(2)}</p>
       $noteHtml
     ''';
   }
 
-  String _escapeHtml(String s) {
-    return s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+  Future<void> _clearMyCart(String uid) async {
+    final itemsRef = _db.collection('carts').doc(uid).collection('items');
+    final snap = await itemsRef.get();
+    if (snap.docs.isEmpty) return;
+    const batchSize = 450;
+    for (var i = 0; i < snap.docs.length; i += batchSize) {
+      final slice = snap.docs.sublist(i, i + batchSize > snap.docs.length ? snap.docs.length : i + batchSize);
+      final batch = _db.batch();
+      for (final d in slice) {
+        batch.delete(d.reference);
+      }
+      await batch.commit();
+    }
   }
 }
